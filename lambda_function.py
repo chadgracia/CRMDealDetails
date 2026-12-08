@@ -1290,6 +1290,26 @@ def format_tilde_valuation(billions):
         return "~$" + f"{billions:.1f}".rstrip("0").rstrip(".") + "B"
     return f"~${round(billions * 1000):,.0f}M"
 
+def build_est_val_row(sol_type, seller_gp, est_val, price_val_shown):
+    """Deal-page row for Est. Valuation (custom_label_4009563, billions; 0 = unknown).
+
+    Sell: GP new allocation -> "Round valuation"; other sellers -> seller's estimate,
+    only when no price-derived valuation is shown. Buy: buyer's target, always when > 0.
+    Returns (label, value) or None. Never used on gated output (table_data is rebuilt).
+    """
+    pos = est_val is not None and est_val > 0
+    if sol_type == "Sell Order" and seller_gp and pos:
+        return ("Round valuation", f"{format_tilde_valuation(est_val)} pre-money")
+    if sol_type == "Sell Order" and not seller_gp and not price_val_shown and est_val is not None:
+        if pos:
+            return ("Est. Valuation", f"{format_tilde_valuation(est_val)} (seller&rsquo;s estimate)")
+        if est_val == 0:
+            return ("Est. Valuation", "Not provided or unknown")
+        return None
+    if sol_type == "Buy Order" and pos:
+        return ("Est. Valuation", f"{format_tilde_valuation(est_val)} (buyer&rsquo;s target)")
+    return None
+
 def format_currency(value, include_cents=False):
     try:
         float_value = float(value)
@@ -4045,14 +4065,7 @@ def lambda_handler(event, context):
     _est_val_pos = _est_val is not None and _est_val > 0
     _price_val_shown = ((not _price_empty(gross_price) and gross_valuation is not None)
                         or (not _price_empty(net_price) and net_valuation is not None))
-    est_val_row = None
-    if _sol_type == "Sell Order" and _sol_seller_gp and _est_val_pos:
-        est_val_row = ("Round valuation", f"{format_tilde_valuation(_est_val)} pre-money")
-    elif _sol_type == "Sell Order" and not _sol_seller_gp and not _price_val_shown and _est_val is not None:
-        if _est_val_pos:
-            est_val_row = ("Est. Valuation", f"{format_tilde_valuation(_est_val)} (seller&rsquo;s estimate)")
-        elif _est_val == 0:
-            est_val_row = ("Est. Valuation", "Not provided or unknown")
+    est_val_row = build_est_val_row(_sol_type, _sol_seller_gp, _est_val, _price_val_shown)
 
     if _price_empty(gross_price) and _price_empty(net_price):
         if _sol_type == "Sell Order" and _sol_seller_gp and _est_val_pos:
