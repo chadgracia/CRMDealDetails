@@ -126,7 +126,7 @@ def reset(secret=True, access=True, slim=None):
 
 
 def run(qp=None, cookies=None):
-    return lf.lambda_handler(event(qp, cookies), None)
+    return lf._handle_request(event(qp, cookies), None)
 
 
 BASE_HEADERS = {"Content-Type": "text/html"}
@@ -179,7 +179,7 @@ class PartnerDeskTests(unittest.TestCase):
         e = event({"gp": t})
         for k in ("version", "rawPath"):
             e.pop(k)
-        r = lf.lambda_handler(e, None)
+        r = lf._handle_request(e, None)
         self.assertTrue(r["headers"]["Set-Cookie"].startswith(f"gg_pd={t};"))
 
     def test_no_popup_cases(self):

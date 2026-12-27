@@ -153,6 +153,14 @@ by a GitHub Action on push to `main`.
   emails). It is usually NOT in this session's scope; changes there must be made in a session
   that includes that repo.
 
+## First touch (gg_ft cookie) — shared with trades, CRMDealDetails and web-builder
+- `ft_*` block at the end of `lambda_function.py` is verbatim the same in trades and CRMDealDetails; web-builder has a JS twin
+  in `src/components/Analytics.astro`. Change all three together. `<channel>~<host>~<path>~<YYYYMMDD>`, no personal data.
+- `lambda_handler` = `ft_apply(event, _handle_request(...))`: adds the cookie to normal HTML pages, never changes the body.
+  Page tests call `_handle_request`; the cookie is covered by `tests/test_first_touch.py`.
+- On a brand-new login trades writes `full-pipeline-cache/deal-gate/requests/attribution/<sha256(email)>.json`; pipeline-agent
+  reads it to set the lead's Source (`_record_signup_source`), only when Source is blank.
+
 ## SECURITY RULES — MANDATORY (read before any change)
 
 This repo is PUBLIC, and so are its GitHub Actions logs. Secrets have leaked from Chad's repos 5-6 times. Never again.
