@@ -151,6 +151,11 @@ by a GitHub Action on push to `main`.
   in the response. Request logs go through `dg_redacted_event` (no cookies, body, or link/key params; header values
   such as Referer pass through `dg_redact_url`, which blanks DG_STRIP_PARAMS values).
 
+## Compare Other Offers button
+- `compare_button_html`: live sell deals only, when the company has at least `CMP_MIN_OFFERS` (2) comparable offers; links to trades `/?view=compare`
+  (which applies the deal gate itself). No count shown. Any failure = no button. The `cmp_*` shared block is verbatim the same in trades; rules are
+  in the trades CLAUDE.md. Tests: `tests/test_compare_button.py`.
+
 ## Related repo
 - `chadgracia/deal-update-form` — the Lambda behind the Questions form URL (submit handling +
   emails). It is usually NOT in this session's scope; changes there must be made in a session

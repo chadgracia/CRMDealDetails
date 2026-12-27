@@ -1938,6 +1938,7 @@ def _people_slim_status_index():
         by_id = {}
         by_email = {}
         dg_by_id = {}
+        intermediary_ids = set()
         field_counts = {"transactor": 0}
         for p in (data.get("people") or []) if isinstance(data, dict) else []:
             if not isinstance(p, dict) or p.get("id") is None:
@@ -1948,12 +1949,15 @@ def _people_slim_status_index():
             if not isinstance(cf, dict):
                 cf = {}
             dg_by_id[str(p["id"])] = _dg_person_slim(p, cf)
+            if _cf_option_ids(cf.get(DG_TRANSACTOR_FIELD)) & CMP_INTERMEDIARY_IDS:
+                intermediary_ids.add(str(p["id"]))
             if cf.get(DG_TRANSACTOR_FIELD) not in (None, "", []):
                 field_counts["transactor"] += 1
             for em in _person_emails(p):
                 by_email.setdefault(em, set()).add(str(p["id"]))
         cache.update({"etag": etag or obj.get("ETag"), "checked_at": now, "by_id": by_id,
                       "by_email": by_email, "dg_by_id": dg_by_id,
+                      "intermediary_ids": intermediary_ids,
                       "dg_field_counts": field_counts,
                       "last_modified": head.get("LastModified") or obj.get("LastModified")})
         return by_id
@@ -4007,6 +4011,98 @@ def render_private_deal_page(company_name, top_nav_html, deal_switcher_html, sim
     """
 
 
+# --- Compare offers (shared verbatim: chadgracia/trades and chadgracia/CRMDealDetails) ---
+# Which live sell offers in a company can be compared. trades renders the page
+# (/?view=compare&company=<id>); CRMDealDetails only decides whether to show its button.
+# Same qualifying rules as Blockbook's Compare SPVs, plus direct transfers.
+CMP_MIN_OFFERS = 2               # the button and the company list need at least this many
+CMP_SIDE_FIELD, CMP_SELL = "custom_label_1958", "5011675"
+CMP_STRUCTURE_FIELD, CMP_FUND, CMP_DIRECT = "custom_label_3064360", "5077906", "6250090"
+CMP_LAYERS_FIELD = "custom_label_3938743"
+CMP_LAYERS = {"7000228": "Single layer", "7000229": "2-layer", "7000230": "3-layer"}
+CMP_CP_DIRECT_FIELD, CMP_CP_DIRECT_NO = "custom_label_3065662", "5080987"
+CMP_LIVE_STAGES = frozenset({"2109142", "111800", "2381534", "2388323"})   # Inquiry, Firm, Matched, Confirm
+CMP_INTERMEDIARY_IDS = frozenset({"6577160", "6888332", "6888333"})        # broker Transactor Types
+
+
+def cmp_stage(deal):
+    st = deal.get("deal_stage")
+    sid = st.get("id") if isinstance(st, dict) else None
+    return str(sid if sid not in (None, "") else deal.get("deal_stage_id") or "")
+
+
+def cmp_company_id(deal):
+    cid = deal.get("company_id")
+    if cid in (None, "") and isinstance(deal.get("company"), dict):
+        cid = deal["company"].get("id")
+    return "" if cid in (None, "") else str(cid)
+
+
+def cmp_people(deal):
+    """Ids (str) of everyone linked to a deal."""
+    raw = list(deal.get("people") or []) or list(deal.get("person_ids") or [])
+    pc = deal.get("primary_contact")
+    raw += [deal.get("primary_contact_id"), pc if isinstance(pc, dict) else None]
+    ids = ((p.get("id") if isinstance(p, dict) else p) for p in raw)
+    return {str(i) for i in ids if i not in (None, "")}
+
+
+def cmp_kind(cf):
+    """'spv' | 'direct' | '' (forwards and unknown structures are not compared)."""
+    s = _cf_option_ids(cf.get(CMP_STRUCTURE_FIELD))
+    if CMP_FUND in s or _cf_option_ids(cf.get(CMP_LAYERS_FIELD)) & set(CMP_LAYERS):
+        return "spv"
+    return "direct" if CMP_DIRECT in s else ""
+
+
+def cmp_offers(deals, hidden_ids, intermediary_ids):
+    """{company id: [raw deals]} of comparable offers, deals sorted by id. hidden_ids =
+    deal ids no buyer may see (Private / Interested-only, transfer-blocked, restricted);
+    intermediary_ids = people whose deals come through a broker (left out)."""
+    out = {}
+    for d in deals or []:
+        if not isinstance(d, dict) or d.get("is_archived") or str(d.get("id")) in hidden_ids:
+            continue
+        cf = d.get("custom_fields")
+        if not isinstance(cf, dict) or CMP_SELL not in _cf_option_ids(cf.get(CMP_SIDE_FIELD)):
+            continue
+        if cmp_stage(d) not in CMP_LIVE_STAGES or not cmp_kind(cf) or not cmp_company_id(d):
+            continue
+        if CMP_CP_DIRECT_NO in _cf_option_ids(cf.get(CMP_CP_DIRECT_FIELD)) or cmp_people(d) & intermediary_ids:
+            continue
+        out.setdefault(cmp_company_id(d), []).append(d)
+    for rows in out.values():
+        rows.sort(key=lambda d: (len(str(d.get("id"))), str(d.get("id"))))
+    return out
+# --- end compare offers shared block ---
+
+
+def compare_button_html(deal_data, company_id):
+    """"Compare other offers" button on a live sell deal's page, when the company has at
+    least CMP_MIN_OFFERS comparable offers and one of them is not this deal. '' otherwise
+    and on any failure. Shows no count; trades' page applies the deal gate itself."""
+    try:
+        cf = deal_data.get('custom_fields') or {}
+        if not company_id or CMP_SELL not in _cf_option_ids(cf.get(CMP_SIDE_FIELD)):
+            return ''
+        hidden = set(transferability_unavailable_ids()) | visibility_hidden_ids()
+        cid = str(company_id)
+        deals = [d for d in _tr_deals_json() if isinstance(d, dict) and cmp_company_id(d) == cid]
+        if len(cmp_offers(deals, hidden, set()).get(cid) or []) < CMP_MIN_OFFERS:
+            return ''           # the people file is only read when there could be a button
+        if _people_slim_status_index() is None or _people_slim_cache.get('intermediary_ids') is None:
+            return ''
+        rows = cmp_offers(deals, hidden, _people_slim_cache['intermediary_ids']).get(cid) or []
+        me = str(deal_data.get('id'))
+        if len(rows) < CMP_MIN_OFFERS or all(str(d.get('id')) == me for d in rows):
+            return ''
+        return (f'<a href="{DG_SITE}/?view=compare&amp;company={urllib.parse.quote(cid)}&amp;deal='
+                f'{urllib.parse.quote(me)}" class="btn" rel="nofollow">Compare Other Offers</a>')
+    except Exception as e:
+        logger.warning(f"compare: button skipped: {type(e).__name__}")
+        return ''
+
+
 def lambda_handler(event, context):
     logger.info("Lambda function started")
     logger.info(f"Incoming event: {json.dumps(dg_redacted_event(event), default=str)}")
@@ -4501,6 +4597,8 @@ def lambda_handler(event, context):
         bid_modal_html = dg_gate_box(dg_state, DG_SITE + dg_current_path(event, _dg_pub, _dg_pub, ("deal_id",)),
                                      _dg_sc_tok)
     dg_admin_box_html = DG_ADMIN_BOX if _is_admin else ''
+    compare_btn_html = ('' if is_closed_public or _deal_stage_id(deal_data) == HOLD_STAGE_ID
+                        else compare_button_html(deal_data, _tr_deal_company_id(deal_data)))
 
     ga_head_html = '' if _is_admin else GA_HEAD_HTML
 
@@ -4736,7 +4834,7 @@ def lambda_handler(event, context):
                      onerror="console.log('Logo failed to load: ' + this.src); this.src='https://bannerlogos.s3.us-east-1.amazonaws.com/default.png';">
             </div>
             <div class="button-group">
-                {bid_button_html}
+                {bid_button_html}{compare_btn_html}
             </div>
         </div>
         {visibility_banner_html}{dg_admin_box_html}{transfer_note_html}
