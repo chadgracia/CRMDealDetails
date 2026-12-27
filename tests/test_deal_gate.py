@@ -313,7 +313,10 @@ class Withheld(unittest.TestCase):
             self.assertIn("$10.00", body)                        # Company LR kept
             self.assertIn('<link rel="canonical" href="https://trades.graciagroup.com/deal/4242">', body)
             self.assertNotIn("noindex", body)
-            self.assertIn("<title>Acme Pre-IPO Stock – Sell</title>", body)
+            self.assertIn("<title>Acme Series C Pre-IPO Stock</title>", body)
+            self.assertIn('<meta name="description" content="Sell order for Acme Series C pre-IPO stock.">', body)
+            self.assertIn("<h1><strong>Acme Pre-IPO Stock – Sell</strong></h1>", body)
+            self.assertNotIn("Series C", body.split("</head>", 1)[1])   # search listing only
             self.assertEqual(r["headers"].get("Cache-Control"), "private, no-store")
 
     def test_gate_box_copy(self):

@@ -142,6 +142,8 @@ by a GitHub Action on push to `main`.
   a one-click link." + Send link; "New here? Create a login and we'll review your access." + Request access button
   (`.gate-btn`, Cognito sign-up URL); after Send link: "If that address is on file, a link is on its way. Not a
   client yet?" + the same button.
+- One exception (Chad, Dec 27 2026): on gated SPV sell orders with a series set, `<title>` and the meta description
+  name the series ("Acme Series C Pre-IPO Stock"). It never appears in the H1 or body. OpenEvidence and Anthropic are excluded.
 - Gated output uses fixed placeholders in `<span class="gated">`; real values must not appear anywhere
   in the response. Request logs go through `dg_redacted_event` (no cookies, body, or link/key params; header values
   such as Referer pass through `dg_redact_url`, which blanks DG_STRIP_PARAMS values).

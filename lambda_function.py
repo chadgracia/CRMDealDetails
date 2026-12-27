@@ -4370,18 +4370,27 @@ def lambda_handler(event, context):
         h1_html = f'<h1><strong>{deal_name}{_struct_desc}</strong></h1>'
 
     if dg_gated:
-        # Title, description and H1 carry the company and Buy/Sell only.
+        # H1 carries the company and Buy/Sell only. On SPV sell orders <title> and the meta
+        # description also name the series (search listing only; never in the page body).
         _dg_comp = _seo_company(deal_name, company_name) or str(company_name or '')
         _dg_side = {'Buy Order': 'Buy', 'Sell Order': 'Sell'}.get(str(_seo_type or ''), '')
         _dg_title = f"{_dg_comp} Pre-IPO Stock" + (f" – {_dg_side}" if _dg_side else '')
+        _dg_h1 = html_mod.escape(_dg_title, quote=True)
+        _dg_ser = ''
+        if (_dg_side == 'Sell' and _seo_company(deal_name, company_name)
+                and 'openevidence' not in _dg_comp.lower().replace(' ', '')
+                and 'Fund' in [t.strip() for t in str(_seo_structure or '').split(',')]):
+            _dg_ser = _seo_series_text(custom_fields.get('custom_label_3064333'))
+        if _dg_ser:
+            _dg_title = f"{_dg_comp} {_dg_ser} Pre-IPO Stock"
         seo_title_html = html_mod.escape(_dg_title, quote=True)
         if is_closed_public:
             _dg_desc = f'This {_dg_comp} allocation has closed. See current pre-IPO offers in similar companies.'
         else:
-            _dg_desc = (f"{_dg_side} order for {_dg_comp} pre-IPO stock." if _dg_side
+            _dg_desc = (f"{_dg_side} order for {_dg_comp} {_dg_ser} pre-IPO stock.".replace('  ', ' ') if _dg_side
                         else f"{_dg_comp} pre-IPO stock.")
         seo_desc_meta = f'<meta name="description" content="{html_mod.escape(_dg_desc, quote=True)}">'
-        h1_html = f'<h1><strong>{seo_title_html}</strong></h1>'
+        h1_html = f'<h1><strong>{_dg_h1}</strong></h1>'
         # Bid/Offer button and its modal are replaced by the gate box.
         bid_button_html = ""
         _dg_sc_tok = None
