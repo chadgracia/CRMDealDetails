@@ -4,6 +4,9 @@ AWS Lambda (Python) that renders an HTML "Deal Details" page for a PipelineCRM d
 Single file: `lambda_function.py`. Deployed to the `CRMDealDetails` Lambda (us-east-1)
 by a GitHub Action on push to `main`.
 
+## RMS Restricted companies (Dec 27 2026, Chad: deal details can't be seen by anyone, admins included)
+- Pipeline company field RMS Restricted `custom_label_4011458` = `7217010`. The deal page checks the live flag on the company it just fetched (`deal_company_restricted`; shared list only if that fetch failed) and returns `render_restricted_deal_page` ("This company is restricted.", noindex, no terms) for every viewer and every stage. Lists (similar companies, live alternatives) drop them in `tr_filter_deals` via companies.json + `restricted-issuers.json`. Tests: `tests/test_restricted.py`.
+
 ## Runtime
 - Python 3.12+. The `mailto` links contain backslashes inside f-string expressions,
   which only parse on 3.12+ — syntax-check with `python3.12 -m py_compile lambda_function.py`,

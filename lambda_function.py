@@ -744,12 +744,14 @@ def transferability_companies(field, s3=None, now=None):
     c = _TR_COMPANIES_CACHE
     if c['val'] is not None and now - c['ts'] < TR_DATA_TTL:
         return c['val']
-    out = {}
+    out, flagged = {}, {}
     try:
         raw = _tr_s3_json(s3 or boto3.client('s3'), TR_COMPANIES_KEY)
         recs = raw.get('companies') if isinstance(raw, dict) else raw
         for rec in recs or []:
             try:
+                if rs_flagged(rec.get('custom_fields')):
+                    flagged[int(rec['id'])] = rec.get('name') or ''
                 labels = transferability_labels(rec.get('custom_fields') or {}, field)
                 if labels:
                     out[int(rec['id'])] = {'name': rec.get('name'), 'labels': labels}
@@ -759,6 +761,7 @@ def transferability_companies(field, s3=None, now=None):
         logger.error(f"transferability: companies.json load failed; no restrictions: {e}")
         return c['val'] or {}
     c.update(ts=now, val=out)
+    _RS_LIVE['val'] = flagged
     return out
 
 
@@ -792,6 +795,67 @@ def _tr_deals_json(s3=None, now=None):
     return deals
 
 
+# --- RMS Restricted (company) -----------------------------------------------
+# Companies flagged "Restricted" in the Pipeline company field RMS Restricted.
+# Their deals are hidden from every list and page for EVERYONE, admins included.
+# Two sources, either one is enough: the flag in companies.json (hourly, read in the
+# same pass as Transferability) and restricted-issuers.json (daily, built by daily-brief).
+# If neither can be read, the last list this container had stays in force.
+RS_FIELD = "custom_label_4011458"
+RS_OPTION = 7217010
+RS_LIST_KEY = "restricted-issuers.json"
+_RS_LIVE = {'val': {}}                 # filled while companies.json is parsed
+_RS_CACHE = {'ts': 0.0, 'val': None}
+
+
+def rs_flagged(company_cf):
+    """True when a company's custom_fields carry the Restricted option."""
+    return isinstance(company_cf, dict) and RS_OPTION in _tr_ids(company_cf.get(RS_FIELD))
+
+
+def restricted_companies(s3=None, now=None):
+    """{company_id(int): name} of RMS-restricted companies. Never raises."""
+    now = time.time() if now is None else now
+    c = _RS_CACHE
+    if c['val'] is not None and now - c['ts'] < TR_DATA_TTL:
+        return c['val']
+    out, ok = {}, False
+    try:
+        s3 = s3 or boto3.client('s3')
+        transferability_companies(transferability_field(s3=s3, now=now), s3=s3, now=now)
+        out.update(_RS_LIVE['val'])
+        ok = bool(_RS_LIVE['val'])
+    except Exception as e:
+        logger.error(f"restricted: companies.json check failed: {type(e).__name__}")
+    try:
+        for rec in (_tr_s3_json(s3, RS_LIST_KEY) or {}).get('companies') or []:
+            out.setdefault(int(rec['id']), rec.get('name') or '')
+        ok = True
+    except Exception as e:
+        logger.warning(f"restricted: {RS_LIST_KEY} not read: {type(e).__name__}")
+    if not ok:
+        out = c['val'] or {}
+    c.update(ts=now, val=out)
+    return out
+
+
+def restricted_names(s3=None, now=None):
+    """Lowercased names of the restricted companies."""
+    return {str(n).strip().lower() for n in restricted_companies(s3, now).values() if n}
+
+
+def rs_drop_by_name(deals):
+    """Drop list rows whose company name is restricted (rows missing from deals.json)."""
+    names = restricted_names()
+    if not names or not isinstance(deals, list):
+        return deals
+
+    def name(d):
+        co = d.get('company') if isinstance(d, dict) else None
+        return str((co.get('name') if isinstance(co, dict) else co) or '').strip().lower()
+    return [d for d in deals if name(d) not in names]
+
+
 def transferability_unavailable_ids(s3=None, now=None):
     """Set of deal ids (str) to hide from lists. Empty set on any failure."""
     now = time.time() if now is None else now
@@ -802,10 +866,13 @@ def transferability_unavailable_ids(s3=None, now=None):
         s3 = s3 or boto3.client('s3')
         field = transferability_field(s3=s3, now=now)
         companies = transferability_companies(field, s3=s3, now=now)
-        if not companies:
+        restricted = restricted_companies(s3=s3, now=now)
+        if not companies and not restricted:
             out = set()
         else:
-            out = tr_unavailable_ids_from_deals(_tr_deals_json(s3, now), companies)
+            raw_deals = _tr_deals_json(s3, now)
+            out = tr_unavailable_ids_from_deals(raw_deals, companies)
+            out |= {str(d.get('id')) for d in raw_deals if _tr_deal_company_id(d) in restricted}
     except Exception as e:
         logger.error(f"transferability: unavailable-deal scan failed; no restrictions: {e}")
         return c['val'] or set()
@@ -902,7 +969,7 @@ def vis_filter_deals(deals):
 def tr_filter_deals(deals):
     """Drop UNAVAILABLE deals (Transferability) and Private / Interested-only
     deals (Visibility) from a pipeline_deals.json-style list. Never raises."""
-    deals = vis_filter_deals(deals)
+    deals = rs_drop_by_name(vis_filter_deals(deals))
     try:
         hidden = transferability_unavailable_ids()
     except Exception as e:
@@ -3859,6 +3926,30 @@ def render_visibility_banner(visibility):
             f'background:{bg};color:{color};font-weight:600;font-size:14px">{text}</div>')
 
 
+def deal_company_restricted(deal_data):
+    """True when this deal's company is RMS Restricted. The company was just fetched live,
+    so its own flag decides (immediate); the shared list only covers a failed fetch."""
+    co = deal_data.get('company_data')
+    if isinstance(co, dict) and isinstance(co.get('custom_fields'), dict):
+        return rs_flagged(co['custom_fields'])
+    try:
+        return _tr_deal_company_id(deal_data) in restricted_companies()
+    except Exception as e:
+        logger.error(f"restricted: deal page list check failed: {type(e).__name__}")
+        return False
+
+
+RS_NOTICE_HTML = ('<h2 style="margin:0 0 12px;font-size:20px">This company is restricted.</h2>'
+                  '<p style="margin:0 0 16px">Rainmaker Securities does not trade this company, '
+                  'so no deal details are available.</p>')
+
+
+def render_restricted_deal_page(company_name, top_nav_html, deal_switcher_html):
+    """The private-deal stub with the restricted notice; no terms, no similar links."""
+    page = render_private_deal_page(company_name, top_nav_html, deal_switcher_html)
+    return page.replace(f'<h2 style="margin:0 0 16px;font-size:20px">{VIS_UNAVAILABLE_TEXT}</h2>', RS_NOTICE_HTML)
+
+
 def render_private_deal_page(company_name, top_nav_html, deal_switcher_html, similar_html=''):
     """Stub page for a Private deal seen by a non-admin: company header, one
     unavailable line and the search/similar links. Carries no deal terms,
@@ -3983,6 +4074,17 @@ def lambda_handler(event, context):
     
     if not deal_data:
         return {'statusCode': 404, 'body': json.dumps({"error": "Deal not found"})}
+
+    # RMS Restricted: nobody sees the deal, admins included, at any stage.
+    if deal_company_restricted(deal_data):
+        logger.info("restricted: deal page withheld")
+        _rs_name = ((deal_data.get('company_data') or {}).get('name')
+                    or restricted_companies().get(_tr_deal_company_id(deal_data)) or '')
+        return _dg_finish({
+            'statusCode': 200,
+            'headers': {'Content-Type': 'text/html', 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store'},
+            'body': render_restricted_deal_page(_rs_name, top_nav_html, deal_switcher_html),
+        })
 
     # Closed deals (Obsolete/Won/Lost) render a trimmed landing page for
     # non-admins; admins always get the full page.

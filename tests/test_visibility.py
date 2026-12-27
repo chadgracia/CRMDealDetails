@@ -26,8 +26,10 @@ def reset(deals=None, overrides=None, public=None):
         pd.FakeS3.objects[OVR] = overrides
     if public is not None:
         pd.FakeS3.objects[PUBLIC] = public
-    for c in (lf._TR_DEALS_CACHE, lf._VIS_OVERRIDES_CACHE, lf._TR_UNAVAILABLE_CACHE):
+    for c in (lf._TR_DEALS_CACHE, lf._VIS_OVERRIDES_CACHE, lf._TR_UNAVAILABLE_CACHE, lf._TR_COMPANIES_CACHE,
+              lf._RS_CACHE):
         c.update(ts=0.0, val=None)
+    lf._RS_LIVE['val'] = {}
 
 
 class Normalise(unittest.TestCase):
