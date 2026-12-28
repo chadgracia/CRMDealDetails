@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone  # NEW: Import for date handl
 QUESTION_CATALOG_BUYER = [   # shown on SELL orders (a buyer asking about the seller)
     {"id": "still_active", "q": "Is this order still active?", "field": None},
     {"id": "accept_bid",   "q": "Would you accept a bid of $___/share (gross)?",                    "field": None},
-    {"id": "deadline",     "q": "When is the deadline to commit?",                                  "field": None},
+    {"id": "deadline",     "q": "When is the deadline to wire funds?",                                 "field": None},
     {"id": "class",        "q": "Are these shares common or preferred?",                            "field": "Class"},
     {"id": "min_max",      "q": "What is the minimum / maximum size?",                              "field": "min_max"},
     {"id": "shares_avail", "q": "How many shares are available to buy?",                            "field": "Shares"},
@@ -4378,7 +4378,7 @@ def lambda_handler(event, context):
         spv_details.append(("Fund Exemption", _fe_label))
     _final_deadline = ((deal_data.get('custom_fields') or {}).get('custom_label_4006402') or '')
     if _final_deadline:
-        spv_details.insert(0, ("Deadline", str(_final_deadline)[:10].replace('/', '-')))
+        spv_details.insert(0, ("Deadline to wire", str(_final_deadline)[:10].replace('/', '-')))
     spv_data = spv_details + spv_fees
     spv_split = len(spv_details)
     
